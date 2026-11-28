@@ -1,268 +1,337 @@
 # SMS Monitor
 
-Dashboard em tempo real pra monitorar campanhas de SMS via Grafana.
+A real-time SMS campaign monitoring dashboard built with React, TypeScript, and Vite.
 
-**Stack 100% TypeScript** — front (React) e back (Vercel Serverless Functions) na mesma linguagem, tipos compartilhados, hot reload em ambos. Deploy automático: push em `main` → produção; push em qualquer outra branch → preview isolado.
+The application integrates with Grafana to collect and analyze SMS campaign data, providing operators with an overview of message activity, delivery failures, error codes, and gateway performance.
 
----
+The frontend and backend are developed entirely in TypeScript, with Vercel Serverless Functions handling backend requests and Upstash Redis providing persistent caching.
 
-## 🎬 Modo Demo (portfólio) — sem credenciais
+**[Live Demo](https://vite-api-control-kappa.vercel.app/)** · **[GitHub Repository](https://github.com/LucasViniciusBermudes/Vite-API-Control)**
 
-> **TL;DR:** quer só ver o dashboard funcionando? Rode `npm run dev`, abra o app e, na tela inicial, digite **`DEMO`** no campo *API Key*. Pronto — o painel carrega com uma base de dados fictícia, coerente e "viva", sem precisar de Grafana, Redis ou chave nenhuma.
+## Features
 
-O modo demo existe para publicar este projeto num **portfólio público** sem expor dados reais de cliente nem distribuir credenciais. Ele substitui as chamadas ao Grafana por uma base **fake gerada localmente** (`api/_demo_data.ts`) que tem exatamente o mesmo formato do payload real — então toda a UI (KPIs, tabelas, gráficos de erro, modais, exportação XLSX) funciona idêntica.
+- **Real-Time Monitoring:** Monitor SMS campaigns and message activity through a centralized dashboard.
+- **Campaign Analytics:** Track message copies, failed numbers, and campaign performance.
+- **Error Analysis:** Visualize failures by error code and SMS gateway.
+- **Gateway Identification:** Automatically identify Sinch and Pontaltech error codes, including overlapping codes.
+- **Detailed Message Inspection:** Open individual campaigns to inspect associated failed numbers and error information.
+- **Live Client Overview:** Display aggregated campaign information for the current day.
+- **Advanced Filtering:** Filter data by date, client ID, and message content.
+- **Excel Export:** Export monitoring data to XLSX spreadsheets.
+- **Persistent Cache:** Use Upstash Redis to preserve the first-seen timestamp of messages.
+- **Demo Mode:** Explore the complete dashboard using realistic simulated data, without requiring Grafana credentials or external services.
 
-**Como ativar (duas formas):**
+## Demo Mode
 
-| Forma | Quando usar |
+The project includes a dedicated demo environment designed to make the application accessible as a portfolio project without exposing real customer information or credentials.
+
+To activate it, simply enter `DEMO` in the API Key field on the initial screen.
+
+Alternatively, click the example key displayed below the input to automatically activate demo mode.
+
+For a public portfolio deployment, set the following environment variable in Vercel:
+
+```env
+DEMO_MODE=1
+```
+
+With this configuration, the application automatically uses simulated data regardless of the key entered.
+
+### Simulated Data
+
+The demo environment generates deterministic sample data based on the selected date, making the dashboard consistent across visits and suitable for screenshots.
+
+It includes:
+
+- 8 fictional message copies distributed across Sinch and Pontaltech gateways.
+- Approximately 40 simulated failure records per execution.
+- Live client overview data for the current date.
+- Real error codes from the application's Sinch and Pontaltech reference tables.
+- Sample data that preserves the relationships between message copies and their associated failures.
+
+All dashboard features, including KPIs, tables, charts, filters, modals, and XLSX exports, work in demo mode.
+
+## Tech Stack
+
+| Technology | Purpose |
 |---|---|
-| Digitar `DEMO` como API Key na tela inicial | Local, ou demo "sob demanda" num deploy normal |
-| Clicar na **chave de exemplo** exibida abaixo do input | Mais rápido — preenche e dispara o demo num clique |
-| Variável de ambiente `DEMO_MODE=1` | Deploy de portfólio: o app inteiro vira demo, qualquer chave digitada cai no fake |
+| React 18 | User interface |
+| TypeScript | Frontend and backend development |
+| Vite 5 | Development server and build tool |
+| Tailwind CSS 3 | Styling and responsive layouts |
+| Vercel Serverless Functions | Backend API endpoints |
+| Grafana | Campaign data sources and monitoring |
+| Upstash Redis | Persistent caching |
+| SheetJS (xlsx) | Excel spreadsheet generation |
+| Vercel | Deployment and hosting |
 
-A tela inicial mostra, logo abaixo do campo *API Key*, uma chave de exemplo com cara de token real (`glsa_DEMO...`) e um selo **DEMO**. Clicar nela preenche o campo e já entra no modo demo — é uma credencial fictícia, não abre nada real.
+## Architecture
 
-Para um deploy de portfólio na Vercel, basta adicionar `DEMO_MODE=1` em **Settings → Environment Variables** e dar redeploy. Aí você pode até divulgar a URL com a instrução "use a chave DEMO" (ou nem isso, já que com a env var qualquer entrada serve).
+The application uses a lightweight architecture where the React frontend communicates with a TypeScript serverless function, which retrieves and combines data from two Grafana data sources.
 
-**O que a base fake contém** (gerada de forma determinística por data — mesma data ⇒ mesmos números, ótimo pra screenshots; com um leve "respiro ao vivo" quando a data é hoje):
+### Data Flow
 
-- **8 copies fictícias** (marcas inventadas: LOJADELIA, BANCOPLIN, FARMAVIDA, etc.), divididas entre os gateways **Sinch** e **Pontal**;
-- **~40 amostras de falha** por execução, cada uma amarrada à sua copy (ver abaixo);
-- **visão "ao vivo" por cliente** (`live_rows`) quando a data é hoje;
-- **códigos de erro reais** das tabelas `sinch-codes.ts` e `pontal-codes.ts` — inclusive o código `11`, que existe nas **duas** tabelas, exercitando a detecção automática de gateway do app.
-
-Os filtros da tela inicial (data, `client_id`, substring de copy) funcionam normalmente em cima da base fake.
-
----
-
-## 🔗 As duas fontes: copies e as amostras relacionadas a elas
-
-O app **bate em dois "URLs"** (dois datasources do Grafana, via a serverless function `/api/report`) e cruza o resultado dos dois. É isso que o modo demo reproduz fielmente:
-
-```
-                         /api/report (TypeScript)
-                                  │
-          ┌───────────────────────┴───────────────────────┐
-          ▼                                                ▼
-  ① Datasource Redis                            ② Datasource Infinity
-  POST /api/ds/query                            GET /api/datasources/proxy/.../
-  (comando HGETALL)                                  client-channel-overview
-          │                                                │
-   duas famílias de chave:                          visão "ao vivo" por
-   • sms:mon:{cliente}:{data}  → as COPIES          cliente (só hoje)
-   • sms:fail:logs:{data}      → as AMOSTRAS               │
-          │                                                ▼
-          ▼                                           live_rows[]
-   redis_rows[]  (1 linha = 1 copy)
-   errors_raw[]  (1 linha = 1 número que falhou)
-```
-
-**① URL do Redis** traz duas coisas, em duas chaves diferentes:
-
-- **as copies** — a chave `sms:mon:{cliente}:{data}:all` é um HASH onde cada campo é uma copy disparada. Vira `redis_rows[]`, exibido na tabela **"Mensagens"** e no painel **"Ordem de entrada das copies"**.
-- **as amostras** — a chave `sms:fail:logs:{data}` é o log de números que falharam. Vira `errors_raw[]`, que alimenta os gráficos de erro por código e por gateway.
-
-**② URL do Infinity** traz a **visão ao vivo agregada por cliente** (`live_rows[]`), usada só quando a data selecionada é hoje. É um *fallback* de totais quando o Redis vem vazio.
-
-### Como uma amostra "pertence" a uma copy
-
-Esse é o ponto central. As amostras (`errors_raw`) não têm um `copy_id` apontando pra copy — o vínculo é feito **pelo texto**. Cada falha carrega o campo `message` com o texto da copy, e o front (`MsgModal.tsx`) liga os dois assim:
-
-```ts
-// pega os ~40 primeiros caracteres do texto da copy clicada…
-const copyLow = copyText.toLowerCase().slice(0, 40);
-// …e pega toda falha cujo `message` contém esse trecho
-errors_raw.filter(e => String(e.message).toLowerCase().includes(copyLow));
+```text
+                    Operators
+                        |
+                        v
+                 React + Vite UI
+                        |
+                        v
+                  /api/report
+                Vercel Function
+                        |
+              +---------+---------+
+              |                   |
+              v                   v
+        Grafana Redis       Grafana Infinity
+        Data Source         Data Source
+              |                   |
+              v                   v
+        Campaign Copies      Live Client Data
+        Failure Samples      (Current Day)
+              |                   |
+              +---------+---------+
+                        |
+                        v
+                Aggregated Response
+                        |
+                        v
+                 Monitoring Dashboard
 ```
 
-Ou seja: você **clica numa copy** na tabela "Mensagens" → o modal abre com **só os números daquela copy** que falharam, já com código de erro traduzido, gateway, telefone formatado e data. O `api/_demo_data.ts` monta a base fake respeitando exatamente essa regra — toda amostra recebe o texto **exato** da copy à qual pertence, então o clique funciona igual ao ambiente real.
+### Data Sources
 
----
+The backend retrieves information from two Grafana data sources:
 
-## 🎯 Visão geral
+**1. Redis Data Source**
 
-```
-┌─────────────────┐    ┌──────────────────────┐    ┌────────────────────┐
-│   Operadores    │───▶│  sms-monitor.        │───▶│  Grafana           │
-│  (navegador)    │    │  vercel.app          │    │  (Redis + Infinity)│
-└─────────────────┘    │                      │    └────────────────────┘
-                       │  ┌────────────────┐  │
-                       │  │  /api/report   │──┼──▶ Upstash Redis
-                       │  │  (TypeScript)  │  │    (cache _first_seen)
-                       │  └────────────────┘  │
-                       │                      │
-                       │  React + Vite (UI)   │
-                       └──────────────────────┘
-```
+Provides two main datasets:
 
-- Operadores acessam a URL → tela inicial pede a **API key do Grafana**.
-- A chave fica só na memória do navegador. **Servidor não armazena nada.**
-- `/api/report` é uma serverless function TS que chama o Grafana em paralelo e devolve agregado.
-- Upstash guarda só `{uuid_da_msg: hora_que_vi}` (pro painel "Ordem de entrada das copies").
+- **Campaign Copies:** Message copies sent by each client, displayed in the messages table and campaign ordering panel.
+- **Failure Samples:** Records of failed phone numbers, used to generate error analytics and gateway breakdowns.
 
----
+**2. Infinity Data Source**
 
-## ⚡ Rodando localmente (1 comando)
+Provides an aggregated live overview of SMS activity by client.
 
-**Pré-requisito**: Node 18+ instalado.
+This data is primarily used for the current day and serves as a fallback for campaign totals when Redis data is unavailable.
+
+### Linking Failures to Campaign Copies
+
+One important aspect of the application is how individual failure records are associated with their original message copies.
+
+Failure records do not contain a direct `copy_id` reference. Instead, the application matches them using the message text.
+
+The frontend extracts the first 40 characters of the selected message copy and searches for matching text in the failure records.
+
+This allows operators to select a campaign copy and inspect only the failed phone numbers associated with that message.
+
+The detailed view includes:
+
+- Translated error descriptions.
+- SMS gateway identification.
+- Formatted phone numbers.
+- Failure timestamps.
+
+## Backend API
+
+The application includes a serverless endpoint responsible for retrieving and processing monitoring data.
+
+### `GET /api/report`
+
+Accepts the Grafana API key and filtering parameters, then retrieves and combines information from both Grafana data sources.
+
+The endpoint returns aggregated data consumed by the React dashboard.
+
+Requests to the Grafana data sources are executed in parallel to reduce response time.
+
+### Upstash Cache
+
+Upstash Redis stores message identifiers and their first-seen timestamps.
+
+This information powers the campaign ordering panel, allowing operators to identify when a message was first observed.
+
+The cache stores only the message UUID and timestamp, without storing phone numbers, message content, or operator information.
+
+Without Upstash credentials, the dashboard remains functional, but the first-seen information is not persisted between development sessions or serverless executions.
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 18 or later.
+- npm.
+- A Grafana instance with the required Redis and Infinity data sources (not required for demo mode).
+- An Upstash Redis database (optional for local development).
+
+### 1. Clone the repository
 
 ```bash
+git clone https://github.com/LucasViniciusBermudes/Vite-API-Control.git
+
+cd Vite-API-Control
+
 npm install
+```
+
+### 2. Start the development server
+
+```bash
 npm run dev
 ```
 
-Abre `http://localhost:5173`. Tudo (front + back) roda num único processo do Vite, com hot reload em ambos:
+Open the application at:
 
-- Editou um `.tsx` → navegador atualiza sozinho
-- Editou um `.ts` em `api/` → próxima request `/api/report` já usa a versão nova
+```text
+http://localhost:5173
+```
 
-Cola a API key do Grafana na tela inicial, escolhe a data, e pronto.
+To explore the dashboard without external credentials, enter `DEMO` in the API Key field.
 
-### Cache _first_seen em dev
+### 3. Configure Upstash Redis (Optional)
 
-Por padrão, sem env vars de Upstash, o cache fica desabilitado — o painel "Ordem de entrada das copies" mostra dados durante a sessão mas zera quando tu reinicia o Vite.
-
-Pra ter cache persistente também em dev, cria `.env` na raiz com:
+To enable persistent caching during local development, create a `.env` file in the project root:
 
 ```env
-UPSTASH_REDIS_REST_URL=https://seu-db.upstash.io
-UPSTASH_REDIS_REST_TOKEN=seu-token
+UPSTASH_REDIS_REST_URL=https://your-database.upstash.io
+UPSTASH_REDIS_REST_TOKEN=your-upstash-token
 ```
 
-(Crie um database grátis em [console.upstash.com](https://console.upstash.com), sem cartão.)
+Create a free database through [Upstash Console](https://console.upstash.com/).
 
----
+### 4. Configure Grafana
 
-## 🚀 Deploy na Vercel (setup inicial)
+For real data integration, configure the following environment variables:
 
-### 1. Push do projeto pro GitHub
+```env
+GRAFANA_URL=https://your-grafana-instance.com
+REDIS_DS_UID=your-redis-datasource-uid
+INFTY_DS_UID=your-infinity-datasource-uid
+```
+
+The Grafana instance must have the required Redis and Infinity data sources configured.
+
+The Grafana API key is entered by each operator through the application's initial screen.
+
+## Build and Deployment
+
+### Production Build
+
+Generate the optimized production build:
 
 ```bash
-git init
-git add .
-git commit -m "feat: SMS Monitor em React + TypeScript"
-git branch -M main
-git remote add origin https://github.com/SEU_USUARIO/sms-monitor.git
-git push -u origin main
+npm run build
 ```
 
-### 2. Importar na Vercel
+Run the production build locally:
 
-1. [vercel.com/new](https://vercel.com/new) → importa o repositório.
-2. Framework é detectado automaticamente (Vite). Não precisa mexer em nada.
-3. Clica em **Deploy**.
-
-### 3. Adicionar Upstash Redis (1 clique)
-
-No painel do projeto:
-
-1. **Storage** → **Browse Marketplace** → **Upstash** → **Redis** → **Create Database**.
-2. Nome: `sms-monitor-prod`. Região: a mais próxima dos operadores.
-3. Confirma. Vercel injeta as env vars automaticamente.
-
-### 4. Configurar variáveis fixas do Grafana
-
-**Settings → Environment Variables** → adiciona (todas como **All Environments**):
-
-| Nome | Valor |
-|---|---|
-| `GRAFANA_URL` | `https://grafana.example.com` |
-| `REDIS_DS_UID` | `your-redis-ds-uid` |
-| `INFTY_DS_UID` | `your-infinity-ds-uid` |
-
-### 5. (Opcional, recomendado) Database separado pra preview
-
-Pra teus testes em branches não contaminarem o cache de produção:
-
-1. Storage → Marketplace → Upstash → cria segundo database `sms-monitor-dev`.
-2. Settings → Environment Variables → edita os valores das env vars do Upstash:
-   - **Production**: aponta pro database `sms-monitor-prod`
-   - **Preview**: aponta pro `sms-monitor-dev`
-
-### 6. Redeploy
-
-Deployments → último deploy → Redeploy. Agora sobe limpo com as env vars no lugar.
-
-### 7. Pronto
-
-Distribui a URL pros operadores. Cada um cola a própria API key do Grafana ao entrar.
-
----
-
-## 🔄 Fluxo de trabalho com branches
-
-A Vercel deploya automaticamente:
-
-| Ação | Resultado |
-|---|---|
-| `git push origin main` | Atualiza `sms-monitor.vercel.app` (produção) |
-| `git push origin feat-xyz` | Cria URL preview `sms-monitor-git-feat-xyz-SEUUSER.vercel.app` |
-| Abrir Pull Request | URL preview linkada no PR |
-| Merge PR pra main | Preview substitui produção |
-
-Tu trabalha numa branch, vê o resultado isolado, valida, e só promove pra produção quando estiver bom. **Operadores nunca veem código quebrado.**
-
-### Rollback se der ruim
-
-Deployments → escolhe deploy anterior → **Promote to Production**. Volta ao ar em ~30s.
-
----
-
-## 📁 Estrutura do projeto
-
+```bash
+npm run preview
 ```
-sms-monitor/
-├── api/                          # Vercel Serverless Functions (TypeScript)
-│   ├── _grafana.ts               # Helpers async pra chamar Grafana
-│   ├── _seen_cache.ts            # Cache _first_seen no Upstash
-│   ├── _demo_data.ts             # Base de dados FAKE do modo demo (portfólio)
-│   └── report.ts                 # Endpoint /api/report
+
+### Deploying to Vercel
+
+1. Import the GitHub repository into Vercel.
+2. Configure the required environment variables.
+3. Connect an Upstash Redis database through the Vercel Marketplace.
+4. Deploy the application.
+
+Vercel automatically detects the Vite configuration and deploys the frontend and serverless API functions.
+
+### Environment Variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `GRAFANA_URL` | Real data | Grafana instance URL |
+| `REDIS_DS_UID` | Real data | Grafana Redis data source UID |
+| `INFTY_DS_UID` | Real data | Grafana Infinity data source UID |
+| `UPSTASH_REDIS_REST_URL` | Optional | Upstash Redis REST URL |
+| `UPSTASH_REDIS_REST_TOKEN` | Optional | Upstash Redis authentication token |
+| `DEMO_MODE` | Optional | Forces simulated data when set to `1` |
+
+## Deployment Workflow
+
+The project uses Vercel's automatic deployments to support branch-based development.
+
+| Git Action | Deployment |
+|---|---|
+| Push to `main` | Production deployment |
+| Push to another branch | Isolated preview deployment |
+| Open a Pull Request | Preview deployment associated with the PR |
+| Merge into `main` | Updated production deployment |
+
+This workflow allows changes to be tested in isolated environments before reaching production.
+
+Previous deployments can also be promoted back to production through the Vercel dashboard if a rollback is needed.
+
+## Project Structure
+
+```text
+Vite-API-Control/
+├── api/
+│   ├── _grafana.ts
+│   ├── _seen_cache.ts
+│   ├── _demo_data.ts
+│   └── report.ts
 ├── src/
-│   ├── components/               # Componentes React
-│   ├── hooks/                    # useReport, useLocalStorage, useToast
+│   ├── components/
+│   ├── hooks/
 │   ├── lib/
-│   │   ├── api.ts                # Cliente HTTP do back
-│   │   ├── sinch-codes.ts        # 165 códigos Sinch (doc oficial)
-│   │   ├── pontal-codes.ts       # 57 códigos Pontaltech
-│   │   ├── error-info.ts         # errInfo() + detecção de gateway
-│   │   ├── formatters.ts         # formatPhone, formatDateTime, etc
-│   │   ├── xlsx-export.ts        # Exportação XLSX
-│   │   └── types.ts              # Tipos compartilhados
-│   ├── styles/index.css          # CSS idêntico ao Python original
-│   ├── App.tsx                   # Root (Setup ↔ Dashboard)
-│   └── main.tsx                  # Entry point
-├── package.json
-├── tsconfig.json
-├── vite.config.ts                # Inclui plugin emulador de Vercel API
-├── tailwind.config.js
-├── vercel.json
+│   │   ├── api.ts
+│   │   ├── sinch-codes.ts
+│   │   ├── pontal-codes.ts
+│   │   ├── error-info.ts
+│   │   ├── formatters.ts
+│   │   ├── xlsx-export.ts
+│   │   └── types.ts
+│   ├── styles/
+│   │   └── index.css
+│   ├── App.tsx
+│   └── main.tsx
+├── public/
 ├── .env.example
-└── README.md
+├── index.html
+├── package.json
+├── tailwind.config.js
+├── tsconfig.json
+├── vercel.json
+└── vite.config.ts
 ```
 
----
+## Security Considerations
 
-## 🔐 Notas de segurança
+- Grafana API keys are kept in browser memory and are not stored by the application on the server.
+- Requests to the backend use HTTPS in production.
+- Upstash stores only message identifiers and first-seen timestamps.
+- Demo mode uses fictional data and does not require access to production services.
+- The backend rejects requests without the required Grafana credentials when running in real-data mode.
 
-- API key do Grafana **nunca** é armazenada em servidor — fica só na memória do navegador.
-- Cada chamada `/api/report` carrega a key como query param `?api_key=...`. Tudo HTTPS.
-- Upstash guarda **apenas** `{uuid_da_msg: hora_que_vi}` — nenhum telefone, copy, ou dado de operador.
-- URL pública sem chave → não passa do `/api/report` (rejeita 400).
+## Troubleshooting
 
----
+**Grafana returns 401 Unauthorized**
 
-## 🐛 Troubleshooting
+- Check whether the API key is valid and has not expired.
+- Generate a new key through your Grafana account.
 
-**"Erro 401 / Grafana retornou 401"**
-- API key inválida ou expirada. Gera nova em https://grafana.example.com/profile/api-keys
+**API requests return 500 or time out**
 
-**"Erro 500 / timeout"**
-- Vercel free tier tem limite de 10s por função. Se o Grafana estiver lento, pode estourar.
-- Logs em Vercel → Deployments → Function Logs.
+- Check the Grafana instance availability.
+- Review the Vercel Function Logs.
+- Consider the execution time limits of your Vercel plan.
 
-**"Cache _first_seen não persiste"**
-- Verifica se `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` estão configuradas em **Production**.
-- Sem o Upstash, o app funciona menos o painel "Ordem de entrada das copies".
+**First-seen cache is not persistent**
 
-**"Código de erro não tem descrição"**
-- Provavelmente código `999`/catch-all não mapeado. Veja `src/lib/sinch-codes.ts` ou `pontal-codes.ts` — basta adicionar uma linha.
+- Verify that `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are configured correctly.
+- Without Upstash, the application does not persist this information.
+
+**An error code has no description**
+
+- Check the reference tables in `src/lib/sinch-codes.ts` and `src/lib/pontal-codes.ts`.
+- Add the missing code and its description if necessary.
+
+## About
+
+SMS Monitor was developed as a full-stack project focused on API integration, data processing, real-time monitoring, and dashboard development.
+
+The project explores the integration of React and TypeScript with external monitoring services, serverless architecture, and persistent caching to deliver a practical operational tool.
